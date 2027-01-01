@@ -1,0 +1,14 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+        maven {
+            // RetroFuturaGradle
+            url = 'https://nexus.gtnewhorizons.com/repository/public/'
+        }
+    }
+}
+
+rootProject.name = 'EntityLight'
+// One project per Minecraft version
+include 'forge-1.7.10'

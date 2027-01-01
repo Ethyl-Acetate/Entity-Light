@@ -1,0 +1,115 @@
+plugins {
+    id 'com.gtnewhorizons.retrofuturagradle' version '1.4.5'
+}
+
+group = mod_group
+version = mod_version
+
+base {
+    archivesName = "${mod_id}-forge-1.7.10"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(8)
+}
+
+// An automatic in-game check, only used in development and never packed into the mod
+sourceSets {
+    selftest {
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+}
+
+configurations {
+    // Lighting engines of other mods, to check that we are compatible with them. Select one with `-Pengine=lumi`
+    lumi
+    archaicfix
+}
+
+minecraft {
+    mcVersion = '1.7.10'
+    username = 'Developer'
+    extraTweakClasses.add('org.spongepowered.asm.launch.MixinTweaker')
+}
+
+repositories {
+    maven { url = 'https://nexus.gtnewhorizons.com/repository/public/' }
+    maven {
+        url = 'https://api.modrinth.com/maven'
+        content { includeGroup 'maven.modrinth' }
+    }
+    mavenCentral()
+}
+
+dependencies {
+    implementation "io.github.legacymoddingmc:unimixins:${unimixins_version}:dev"
+
+    lumi 'com.falsepattern:lumi-mc1.7.10:1.2.2:dev'
+    lumi 'com.falsepattern:chunkapi-mc1.7.10:0.8.5:dev'
+    lumi 'com.falsepattern:falsepatternlib-mc1.7.10:1.12.2:dev'
+    archaicfix 'maven.modrinth:archaicfix:0.8.2:dev'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    def props = [mod_id: mod_id, mod_name: mod_name, mod_description: mod_description, version: mod_version]
+    inputs.properties(props)
+    filesMatching('mcmod.info') {
+        expand props
+    }
+}
+
+jar {
+    manifest {
+        attributes(
+                // Loads our mixins, without this Forge ignores the mod inside of a jar with a tweaker
+                'TweakClass': 'org.spongepowered.asm.launch.MixinTweaker',
+                'MixinConfigs': 'mixins.entitylight.json',
+                'FMLCorePluginContainsFMLMod': true,
+                'ForceLoadAsMod': true
+        )
+    }
+}
+
+// Starts the game, runs all checks and closes the game again. The result is in `runs/selftest/report.txt`
+tasks.register('runSelftest', com.gtnewhorizons.retrofuturagradle.minecraft.RunMinecraftTask, com.gtnewhorizons.retrofuturagradle.util.Distribution.CLIENT).configure {
+    setup(project)
+    group = 'verification'
+    dependsOn selftestClasses, tasks.named('packagePatchedMc'), tasks.named('packageMcLauncher'), tasks.named('downloadVanillaAssets')
+    workingDir = file('runs/selftest')
+    classpath = tasks.named('runClient').get().classpath + sourceSets.selftest.output
+    if (project.hasProperty('engine')) {
+        classpath += configurations.getByName(project.property('engine'))
+    }
+    mainClass = 'GradleStart'
+    extraArgs.addAll('--mixin', 'mixins.entitylight.json', '--width', '1280', '--height', '720')
+}
+
+// The same checks with the real jar of the mod in an obfuscated game, like players use it: `runObfClient -Pselftest`
+if (project.hasProperty('selftest')) {
+    def selftestJar = tasks.register('selftestJar', Jar) {
+        from sourceSets.selftest.output
+        archiveClassifier = 'selftest-dev'
+        destinationDirectory = layout.buildDirectory.dir('selftest')
+    }
+    def reobfSelftestJar = tasks.register('reobfSelftestJar', com.gtnewhorizons.retrofuturagradle.mcp.ReobfuscatedJar) {
+        setInputJarFromTask(selftestJar)
+        def original = tasks.named('reobfJar').get()
+        mcVersion = original.mcVersion
+        srg = original.srg
+        fieldCsv = original.fieldCsv
+        methodCsv = original.methodCsv
+        exceptorCfg = original.exceptorCfg
+        recompMcJar = original.recompMcJar
+        referenceClasspath.from(original.referenceClasspath)
+        archiveClassifier = 'selftest'
+        destinationDirectory = layout.buildDirectory.dir('selftest')
+    }
+    tasks.named('prepareObfModsFolder') {
+        from reobfSelftestJar
+    }
+}
