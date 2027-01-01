@@ -14,7 +14,7 @@ import net.minecraft.entity.item.EntityPainting;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.MathHelper;
 
-@Mod(modid = "entitylight_selftest", name = "Entity Light Self Test", version = "1", dependencies = "required-after:entitylight")
+@Mod(modid = "entitylight_selftest", name = "Entity Light Self Test", version = "1", dependencies = "required-after:entitylight;after:entitylight_demo")
 public final class SelfTestMod {
     // The light level of a minecart, different from the paintings
     static final int MINECART_LEVEL = 12;
@@ -27,6 +27,12 @@ public final class SelfTestMod {
      */
     @Mod.EventHandler
     public void onInit(FMLInitializationEvent event) {
+        FMLCommonHandler.instance().bus().register(this);
+        // The demo mod registers its own entities, and this is what we want to test then
+        if (SelfTest.IS_DEMO) {
+            return;
+        }
+
         EntityLights.register(EntityPainting.class, (painting, output) -> {
             AxisAlignedBB box = painting.boundingBox;
             for (int x = MathHelper.floor_double(box.minX); x <= MathHelper.floor_double(box.maxX); x++) {
@@ -39,7 +45,6 @@ public final class SelfTestMod {
         });
         EntityLights.register(EntityMinecartEmpty.class, (cart, output) -> output.add(MathHelper.floor_double(cart.posX),
                 MathHelper.floor_double(cart.boundingBox.minY + 0.1), MathHelper.floor_double(cart.posZ), MINECART_LEVEL));
-        FMLCommonHandler.instance().bus().register(this);
     }
 
     /**

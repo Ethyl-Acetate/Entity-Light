@@ -13,8 +13,13 @@ java {
     toolchain.languageVersion = JavaLanguageVersion.of(8)
 }
 
-// An automatic in-game check, only used in development and never packed into the mod
 sourceSets {
+    // A separate mod that lets vanilla entities glow, to try out the library
+    demo {
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+    // An automatic in-game check, only used in development and never packed into the mod
     selftest {
         compileClasspath += main.compileClasspath + main.output
         runtimeClasspath += main.runtimeClasspath + main.output
@@ -55,11 +60,13 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-processResources {
-    def props = [mod_id: mod_id, mod_name: mod_name, mod_description: mod_description, version: mod_version]
-    inputs.properties(props)
-    filesMatching('mcmod.info') {
-        expand props
+['processResources', 'processDemoResources'].each { name ->
+    tasks.named(name) {
+        def props = [mod_id: mod_id, mod_name: mod_name, mod_description: mod_description, version: mod_version]
+        inputs.properties(props)
+        filesMatching('mcmod.info') {
+            expand props
+        }
     }
 }
 
@@ -82,6 +89,9 @@ tasks.register('runSelftest', com.gtnewhorizons.retrofuturagradle.minecraft.RunM
     dependsOn selftestClasses, tasks.named('packagePatchedMc'), tasks.named('packageMcLauncher'), tasks.named('downloadVanillaAssets')
     workingDir = file('runs/selftest')
     classpath = tasks.named('runClient').get().classpath + sourceSets.selftest.output
+    if (project.hasProperty('demo')) {
+        classpath += sourceSets.demo.output
+    }
     if (project.hasProperty('engine')) {
         classpath += configurations.getByName(project.property('engine'))
     }
@@ -89,15 +99,16 @@ tasks.register('runSelftest', com.gtnewhorizons.retrofuturagradle.minecraft.RunM
     extraArgs.addAll('--mixin', 'mixins.entitylight.json', '--width', '1280', '--height', '720')
 }
 
-// The same checks with the real jar of the mod in an obfuscated game, like players use it: `runObfClient -Pselftest`
-if (project.hasProperty('selftest')) {
-    def selftestJar = tasks.register('selftestJar', Jar) {
-        from sourceSets.selftest.output
-        archiveClassifier = 'selftest-dev'
-        destinationDirectory = layout.buildDirectory.dir('selftest')
+// Packs another source set into its own mod, and translates it to the names of the real game
+def registerMod = { String name, String jarName, File directory ->
+    def devJar = tasks.register("${name}Jar", Jar) {
+        from sourceSets[name].output
+        archiveBaseName = jarName
+        archiveClassifier = 'dev'
+        destinationDirectory = directory
     }
-    def reobfSelftestJar = tasks.register('reobfSelftestJar', com.gtnewhorizons.retrofuturagradle.mcp.ReobfuscatedJar) {
-        setInputJarFromTask(selftestJar)
+    return tasks.register("reobf${name.capitalize()}Jar", com.gtnewhorizons.retrofuturagradle.mcp.ReobfuscatedJar) {
+        setInputJarFromTask(devJar)
         def original = tasks.named('reobfJar').get()
         mcVersion = original.mcVersion
         srg = original.srg
@@ -106,10 +117,29 @@ if (project.hasProperty('selftest')) {
         exceptorCfg = original.exceptorCfg
         recompMcJar = original.recompMcJar
         referenceClasspath.from(original.referenceClasspath)
-        archiveClassifier = 'selftest'
-        destinationDirectory = layout.buildDirectory.dir('selftest')
+        archiveBaseName = jarName
+        archiveClassifier = ''
+        destinationDirectory = directory
     }
-    tasks.named('prepareObfModsFolder') {
-        from reobfSelftestJar
+}
+
+def demoJar = registerMod('demo', "${mod_id}-demo-forge-1.7.10", file("$buildDir/libs"))
+def selftestJar = registerMod('selftest', "${mod_id}-selftest-forge-1.7.10", file("$buildDir/selftest"))
+tasks.named('assemble') {
+    dependsOn demoJar
+}
+
+// The same checks with the real jar of the mod in an obfuscated game, like players use it: `runObfClient -Pselftest`
+// Add `-Pdemo` to check the demo mod instead
+tasks.named('prepareObfModsFolder') {
+    doFirst {
+        // Do not keep the jars of the last run
+        delete fileTree(destinationDir) { include "${mod_id}-*.jar" }
+    }
+    if (project.hasProperty('selftest')) {
+        from selftestJar
+    }
+    if (project.hasProperty('demo')) {
+        from demoJar
     }
 }

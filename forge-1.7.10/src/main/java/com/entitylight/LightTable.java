@@ -115,9 +115,22 @@ public final class LightTable {
      * <br>Blocks close to chunks that are not loaded yet have to wait
      */
     public void update() {
+        // Add new light before removing old light. If an entity moves, most blocks around it stay bright this way,
+        // otherwise all of them would become dark first, which costs more time
+        update(true);
+        update(false);
+    }
+
+    /**
+     * Calculate the light of the changed blocks that have a light source, or of those that do not have one
+     */
+    private void update(boolean hasSource) {
         Iterator<LightPos> iterator = pending.iterator();
         while (iterator.hasNext()) {
             LightPos pos = iterator.next();
+            if (get(pos.x, pos.y, pos.z) > 0 != hasSource) {
+                continue;
+            }
 
             // The chunk is gone, its light will be checked when the entity is loaded again
             if (!isLoaded(pos)) {

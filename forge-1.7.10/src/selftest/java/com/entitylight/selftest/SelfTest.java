@@ -6,14 +6,22 @@ import com.entitylight.LightTable;
 import cpw.mods.fml.common.Loader;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiDownloadTerrain;
 import net.minecraft.client.gui.GuiMainMenu;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.item.EntityMinecartChest;
 import net.minecraft.entity.item.EntityMinecartEmpty;
 import net.minecraft.entity.item.EntityPainting;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.init.Blocks;
+import net.minecraft.nbt.CompressedStreamTools;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.network.play.client.C16PacketClientStatus;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.DamageSource;
+import net.minecraft.util.MathHelper;
 import net.minecraft.util.ScreenShotHelper;
 import net.minecraft.world.EnumSkyBlock;
 import net.minecraft.world.World;
@@ -21,11 +29,14 @@ import net.minecraft.world.WorldServer;
 import net.minecraft.world.WorldSettings;
 import net.minecraft.world.WorldType;
 import net.minecraft.world.chunk.EmptyChunk;
+import net.minecraft.world.chunk.NibbleArray;
+import net.minecraft.world.chunk.storage.RegionFileCache;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.io.DataInputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -45,6 +56,9 @@ final class SelfTest implements Runnable {
 
     // The mods that replace the light engine of Minecraft, to be sure that we test the right one
     private static final String ENGINES = "lumi " + Loader.isModLoaded("lumi") + ", archaicfix " + Loader.isModLoaded("archaicfix");
+
+    // If the demo mod is there, then we test that one instead of the library
+    static final boolean IS_DEMO = Loader.isModLoaded("entitylight_demo");
 
     // The longest time to wait for something, in milliseconds
     private static final long TIMEOUT = 20000;
@@ -70,20 +84,18 @@ final class SelfTest implements Runnable {
     @Override
     public void run() {
         try {
-            report.add("INFO  light engine mods: " + ENGINES);
+            report.add("INFO  light engine mods: " + ENGINES + ", demo " + IS_DEMO);
             openWorld(true);
-            buildRoom(0);
-            checkPainting();
-            checkBlocks();
-            checkPiston();
-            checkLargePainting();
-            checkSharedBlock();
-            checkMovingEntity();
-            checkDistance();
-            checkChunkReload();
-            checkMissingNeighbors();
-            checkWorldReload();
-            measure();
+            if (IS_DEMO) {
+                checkDemoEntities();
+                checkPlayerMoving();
+                checkPlayerRespawn();
+                checkPlayerDimension();
+                checkPlayerLeaving();
+                measureMoving();
+            } else {
+                checkLibrary();
+            }
         } catch (Throwable e) {
             LOGGER.error("The test crashed", e);
             expect("test finished without an exception", "yes", e.toString());
@@ -99,6 +111,203 @@ final class SelfTest implements Runnable {
             LOGGER.error("Could not write the report", e);
         }
         client.shutdown();
+    }
+
+    /**
+     * Run all checks that only need paintings and minecarts
+     */
+    private void checkLibrary() throws Exception {
+        buildRoom(0);
+        checkPainting();
+        checkBlocks();
+        checkPiston();
+        checkLargePainting();
+        checkSharedBlock();
+        checkMovingEntity();
+        checkDistance();
+        checkChunkReload();
+        checkMissingNeighbors();
+        checkWorldReload();
+        measure();
+    }
+
+    /**
+     * All entities of the demo mod glow, they are too far away from each other to share their light
+     */
+    private void checkDemoEntities() throws Exception {
+        teleport(100, 6, 0);
+        expect("player has nothing in the hand", true, onServer(() -> player().getHeldItem() == null));
+        expectLight("player", 15, 100, 7, 0);
+        expectLight("5 blocks next to the player", 10, 105, 7, 0);
+
+        onServer(() -> {
+            fill(129, 4, -10, 131, 8, -10, Blocks.stone);
+            world().spawnEntityInWorld(new EntityMinecartEmpty(world(), 130.5, 4.5, 40.5));
+            world().spawnEntityInWorld(new EntityMinecartChest(world(), 130.5, 4.5, -50.5));
+            return null;
+        });
+        spawnPainting(130, 6, -10, 0, "Kebab");
+        expectLight("painting", 15, 130, 6, -9);
+        expectLight("1 block next to the painting", 14, 130, 6, -8);
+        expectLight("minecart", 15, 130, 4, 40);
+        expectLight("1 block next to the minecart", 14, 131, 4, 40);
+        expectLight("minecart with chest", 15, 130, 4, -51);
+
+        // Pictures for the developer, the player is seen from behind
+        teleport(130, 4, 60);
+        screenshot("3-minecart");
+        teleport(130, 4, -3);
+        onClient(() -> client.gameSettings.thirdPersonView = 1);
+        screenshot("4-player-and-painting");
+        onClient(() -> client.gameSettings.thirdPersonView = 0);
+    }
+
+    /**
+     * The light follows a walking player and does not leave a trail
+     */
+    private void checkPlayerMoving() throws Exception {
+        teleport(70, 6, 0);
+        expectLight("player before walking", 15, 70, 7, 0);
+        for (int i = 1; i <= 40; i++) {
+            teleport(70 + i * 0.5, 6, 0);
+            Thread.sleep(50);
+        }
+        expectLight("player after walking", 15, 90, 7, 0);
+        expectLight("5 blocks behind the player", 10, 85, 7, 0);
+        expectLight("dark where the player started", 0, 70, 7, 0);
+    }
+
+    /**
+     * The light moves to the new player object after dying and after coming back from the end
+     */
+    private void checkPlayerRespawn() throws Exception {
+        teleport(100, 6, 0);
+        expectLight("player before dying", 15, 100, 7, 0);
+        onServer(() -> player().attackEntityFrom(DamageSource.outOfWorld, 1000));
+        expect("player died", true, waitFor(() -> onClient(() -> client.thePlayer.getHealth() <= 0)));
+        expectLight("dark where the player died", 0, 100, 7, 0);
+        EntityPlayerMP dead = onServer(SelfTest::player);
+        onClient(() -> {
+            client.thePlayer.respawnPlayer();
+            return null;
+        });
+        expect("player is back", true, waitFor(() -> onServer(() -> player() != dead)));
+        hideScreen();
+        expectPlayerLight("player after respawning");
+
+        // Here the new player replaces the old one within the same tick and has the same ID
+        teleport(100, 6, 0);
+        expectLight("player before coming back from the end", 15, 100, 7, 0);
+        onServer(() -> {
+            player().playerConqueredTheEnd = true;
+            player().playerNetServerHandler.processClientStatus(new C16PacketClientStatus(C16PacketClientStatus.EnumState.PERFORM_RESPAWN));
+            return null;
+        });
+        hideScreen();
+        expectPlayerLight("player after coming back from the end");
+        expectLight("dark where the player was before", 0, 100, 7, 0);
+    }
+
+    /**
+     * The player takes the light to another dimension and back
+     */
+    private void checkPlayerDimension() throws Exception {
+        teleport(100, 6, 0);
+        expectLight("player before changing the dimension", 15, 100, 7, 0);
+        travel(-1);
+        expectPlayerLight("player in the nether");
+        expect("dark in the old dimension", true, waitFor(() -> onServer(() -> savedLight(world(), 100, 7, 0) == 0)));
+
+        travel(0);
+        expectPlayerLight("player after coming back");
+        teleport(60, 6, 0);
+        expectLight("dark in the overworld after coming back", 0, 100, 7, 0);
+    }
+
+    /**
+     * The light of a player is not saved, as they could join again at any other place or never
+     */
+    private void checkPlayerLeaving() throws Exception {
+        teleport(100, 6, 0);
+        expectLight("player before leaving", 15, 100, 7, 0);
+        closeWorld();
+        expect("light of the painting in the save", 15, lightOnDisk(130, 6, -9));
+        expect("light of the player in the save", 0, lightOnDisk(100, 7, 0));
+        openWorld(false);
+        expectLight("player after joining again", 15, 0, 7, 0);
+        expectLight("painting after joining again", 15, 130, 6, -9);
+        expectLight("dark where the player left", 0, 100, 7, 0);
+    }
+
+    /**
+     * Measure the cost of moving a light source by one block in the open air, which is the most expensive place
+     */
+    private void measureMoving() throws Exception {
+        Callable<Double> measurement = () -> {
+            World world = player().worldObj;
+            int rounds = 200;
+            long start = 0;
+            for (int i = 0; i < rounds; i++) {
+                // The first half is only there to warm up
+                if (i == rounds / 2) {
+                    start = System.nanoTime();
+                }
+                table(world).set(60 + i % 2, 7, 0, 0);
+                table(world).set(61 - i % 2, 7, 0, 15);
+                table(world).update();
+                savedLight(world, 60, 7, 0);
+            }
+            double time = (System.nanoTime() - start) / 1e6 / (rounds - rounds / 2);
+            table(world).set(60, 7, 0, 0);
+            table(world).set(61, 7, 0, 0);
+            return time;
+        };
+        report.add(String.format("INFO  ms per block a player moves on the server: %.2f", onServer(measurement)));
+    }
+
+    /**
+     * Go to another dimension
+     */
+    private void travel(int dimension) throws Exception {
+        onServer(() -> {
+            player().travelToDimension(dimension);
+            return null;
+        });
+        expect("arrived in dimension " + dimension, true, waitFor(() -> onClient(() -> client.theWorld.provider.dimensionId == dimension &&
+                !(client.currentScreen instanceof GuiDownloadTerrain))));
+        hideScreen();
+    }
+
+    /**
+     * Check the light at the eyes of the player, wherever they are
+     * <br>The player can still fall a little bit, so get the position each time
+     */
+    private void expectPlayerLight(String name) throws Exception {
+        Callable<String> light = () -> {
+            int[] eyes = onServer(() -> new int[]{MathHelper.floor_double(player().posX),
+                    MathHelper.floor_double(player().posY + player().getEyeHeight()), MathHelper.floor_double(player().posZ)});
+            return onServer(() -> savedLight(player().worldObj, eyes[0], eyes[1], eyes[2])) + "/" +
+                    onClient(() -> savedLight(client.theWorld, eyes[0], eyes[1], eyes[2]));
+        };
+        waitFor(() -> light.call().equals("15/15"));
+        expect(name, "15/15", light.call());
+    }
+
+    /**
+     * Read the light of a block directly from the save, the world has to be closed
+     */
+    private int lightOnDisk(int x, int y, int z) throws Exception {
+        File directory = new File(client.mcDataDir, "saves/" + WORLD);
+        try (DataInputStream input = RegionFileCache.getChunkInputStream(directory, x >> 4, z >> 4)) {
+            NBTTagList sections = CompressedStreamTools.read(input).getCompoundTag("Level").getTagList("Sections", 10);
+            for (int i = 0; i < sections.tagCount(); i++) {
+                NBTTagCompound section = sections.getCompoundTagAt(i);
+                if (section.getByte("Y") == y >> 4) {
+                    return new NibbleArray(section.getByteArray("BlockLight"), 4).get(x & 15, y & 15, z & 15);
+                }
+            }
+        }
+        return 0;
     }
 
     /**
@@ -395,10 +604,7 @@ final class SelfTest implements Runnable {
         if (!waitFor(() -> onClient(() -> client.thePlayer != null && client.currentScreen == null || client.currentScreen instanceof EmptyScreen))) {
             throw new IllegalStateException("The world did not open.");
         }
-        onClient(() -> {
-            client.displayGuiScreen(new EmptyScreen());
-            return null;
-        });
+        hideScreen();
         onServer(() -> {
             world().getGameRules().setOrCreateGameRule("doMobSpawning", "false");
             world().getGameRules().setOrCreateGameRule("doDaylightCycle", "false");
@@ -409,6 +615,16 @@ final class SelfTest implements Runnable {
         });
         teleport(0, 6, 0);
         waitFor(() -> onClient(() -> !(client.theWorld.getChunkFromBlockCoords(0, -9) instanceof EmptyChunk)));
+    }
+
+    /**
+     * Close the current screen without catching the mouse
+     */
+    private void hideScreen() throws Exception {
+        onClient(() -> {
+            client.displayGuiScreen(new EmptyScreen());
+            return null;
+        });
     }
 
     /**
@@ -522,7 +738,7 @@ final class SelfTest implements Runnable {
      * Wait for a light level on both sides and add the result to the report
      */
     private void expectLight(String name, int level, int x, int y, int z) throws Exception {
-        Callable<Integer> server = () -> onServer(() -> savedLight(world(), x, y, z));
+        Callable<Integer> server = () -> onServer(() -> savedLight(player().worldObj, x, y, z));
         Callable<Integer> visible = () -> onClient(() -> savedLight(client.theWorld, x, y, z));
         waitFor(() -> server.call() == level && visible.call() == level);
         expect(name, level + "/" + level, server.call() + "/" + visible.call());
@@ -584,6 +800,6 @@ final class SelfTest implements Runnable {
     }
 
     private static EntityPlayerMP player() {
-        return (EntityPlayerMP) world().playerEntities.get(0);
+        return (EntityPlayerMP) MinecraftServer.getServer().getConfigurationManager().playerEntityList.get(0);
     }
 }

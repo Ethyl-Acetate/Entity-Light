@@ -5,6 +5,7 @@ import com.entitylight.client.ClientLights;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
+import cpw.mods.fml.common.event.FMLServerStoppingEvent;
 import cpw.mods.fml.common.eventhandler.EventPriority;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
@@ -43,6 +44,16 @@ public final class EntityLight {
         FMLCommonHandler.instance().bus().register(this);
         if (event.getSide() == Side.CLIENT) {
             FMLCommonHandler.instance().bus().register(new ClientLights());
+        }
+    }
+
+    /**
+     * Clean up before the worlds are saved for the last time
+     */
+    @Mod.EventHandler
+    public void onServerStopping(FMLServerStoppingEvent event) {
+        for (ServerLights lights : worlds.values()) {
+            lights.stop();
         }
     }
 
