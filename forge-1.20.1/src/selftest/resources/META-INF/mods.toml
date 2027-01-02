@@ -1,0 +1,16 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "See LICENSE"
+
+[[mods]]
+modId = "${mod_id}_selftest"
+version = "${version}"
+displayName = "${mod_name} Self Test"
+description = "Checks the mod automatically, only for development"
+
+[[dependencies.${mod_id}_selftest]]
+modId = "${mod_id}_demo"
+mandatory = true
+versionRange = "[${version},)"
+ordering = "AFTER"
+side = "BOTH"

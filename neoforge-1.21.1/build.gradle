@@ -1,0 +1,87 @@
+plugins {
+    id 'net.neoforged.moddev' version '2.0.90'
+}
+
+group = mod_group
+version = mod_version
+
+base {
+    archivesName = "${mod_id}-neoforge-1.21.1"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+sourceSets {
+    // A separate mod that lets vanilla entities glow, to try out the library
+    demo {
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+    // An automatic in-game check, only used in development and never packed into the mod
+    selftest {
+        // Shared by all versions except 1.7.10
+        java.srcDir rootProject.file('selftest/java')
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+}
+
+neoForge {
+    version = neoforge_1_21_1_version
+    addModdingDependenciesTo(sourceSets.demo)
+    addModdingDependenciesTo(sourceSets.selftest)
+
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+        "${mod_id}_demo" {
+            sourceSet sourceSets.demo
+        }
+        "${mod_id}_selftest" {
+            sourceSet sourceSets.selftest
+        }
+    }
+
+    runs {
+        // The game with the library and the demo
+        client {
+            client()
+            gameDirectory = file('run')
+            loadedMods = [mods.getByName(mod_id), mods.getByName("${mod_id}_demo")]
+        }
+
+        // Starts the game, runs all checks and closes the game again. The result is in `runs/selftest/report.txt`
+        selftest {
+            client()
+            gameDirectory = file('runs/selftest')
+            programArguments.addAll '--width', '1280', '--height', '720'
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+['processResources', 'processDemoResources', 'processSelftestResources'].each { name ->
+    tasks.named(name) {
+        def props = [mod_id: mod_id, mod_name: mod_name, mod_description: mod_description, version: mod_version]
+        inputs.properties(props)
+        filesMatching('META-INF/neoforge.mods.toml') {
+            expand props
+        }
+    }
+}
+
+// Packs another source set into its own mod
+['demo', 'selftest'].each { name ->
+    tasks.register("${name}Jar", Jar) {
+        from sourceSets[name].output
+        archiveBaseName = "${mod_id}-${name}-neoforge-1.21.1"
+        destinationDirectory = layout.buildDirectory.dir(name == 'demo' ? 'libs' : 'selftest')
+    }
+}
+tasks.named('assemble') { dependsOn 'demoJar' }

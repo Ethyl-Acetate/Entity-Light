@@ -1,0 +1,105 @@
+plugins {
+    id 'net.minecraftforge.gradle' version '6.0.54'
+}
+
+def gameVersion = '1.20.1'
+
+group = mod_group
+version = mod_version
+
+base {
+    archivesName = "${mod_id}-forge-${gameVersion}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(17)
+}
+
+sourceSets {
+    // A separate mod that lets vanilla entities glow, to try out the library
+    demo {
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+    // An automatic in-game check, only used in development and never packed into the mod
+    selftest {
+        // Shared by all versions except 1.7.10
+        java.srcDir rootProject.file('selftest/java')
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+}
+
+minecraft {
+    mappings channel: 'official', version: gameVersion
+
+    runs {
+        // The game with the library and the demo
+        client {
+            workingDirectory file('run')
+            args '--mixin.config', 'mixins.entitylight.json'
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                }
+                "${mod_id}_demo" {
+                    source sourceSets.demo
+                }
+            }
+        }
+
+        // Starts the game, runs all checks and closes the game again. The result is in `runs/selftest/report.txt`
+        selftest {
+            parent runs.client
+            workingDirectory file('runs/selftest')
+            mods {
+                "${mod_id}_selftest" {
+                    source sourceSets.selftest
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${gameVersion}-${forge_1_20_1_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+['processResources', 'processDemoResources', 'processSelftestResources'].each { name ->
+    tasks.named(name) {
+        def props = [mod_id: mod_id, mod_name: mod_name, mod_description: mod_description, version: mod_version]
+        inputs.properties(props)
+        filesMatching('META-INF/mods.toml') {
+            expand props
+        }
+    }
+}
+
+jar {
+    manifest {
+        attributes('MixinConfigs': 'mixins.entitylight.json')
+    }
+}
+
+// Packs another source set into its own mod
+['demo', 'selftest'].each { name ->
+    tasks.register("${name}Jar", Jar) {
+        from sourceSets[name].output
+        archiveBaseName = "${mod_id}-${name}-forge-${gameVersion}"
+        destinationDirectory = file(name == 'demo' ? "$buildDir/libs" : "$buildDir/selftest")
+    }
+}
+
+// Translates the jars to the names of the real game
+reobf {
+    demoJar {}
+    selftestJar {}
+}
+tasks.named('jar') { finalizedBy 'reobfJar' }
+tasks.named('demoJar') { finalizedBy 'reobfDemoJar' }
+tasks.named('selftestJar') { finalizedBy 'reobfSelftestJar' }
+tasks.named('assemble') { dependsOn 'demoJar' }

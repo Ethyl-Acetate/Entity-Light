@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.entitylight.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "BlockStateMixin",
+    "LevelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,16 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "See LICENSE"
+
+[[mods]]
+modId = "${mod_id}_demo"
+version = "${version}"
+displayName = "${mod_name} Demo"
+description = "Lets paintings, minecarts and players glow, to try out ${mod_name}"
+
+[[dependencies.${mod_id}_demo]]
+modId = "${mod_id}"
+type = "required"
+versionRange = "[${version},)"
+ordering = "AFTER"
+side = "BOTH"

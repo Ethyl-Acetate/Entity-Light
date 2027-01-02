@@ -1,0 +1,9 @@
+[
+  {
+    "modid": "${mod_id}_demo",
+    "name": "${mod_name} Demo",
+    "description": "Lets paintings, minecarts and players glow.",
+    "version": "${version}",
+    "mcversion": "1.12.2"
+  }
+]
